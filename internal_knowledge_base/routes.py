@@ -56,6 +56,12 @@ MAX_UPLOAD_SIZE = 100 * 1024 * 1024
 # 不再作为任何新建/重置/恢复账号的初始密码——新初始密码一律随机生成。
 LEGACY_DEFAULT_PASSWORD = "123456"
 
+# 强制改密门槛总开关（默认开启）：登录命中默认密码/被重置标记时不发放正式
+# 会话，必须先设置新密码。工作站等自用环境可在 .env 设 KB_ENFORCE_PASSWORD_CHANGE=0
+# 关闭（关闭后 123456 等存量密码可直接登录，新建/重置账号也不打待改密标记）；
+# 公司服务器保持默认开启。
+ENFORCE_PASSWORD_CHANGE = os.environ.get("KB_ENFORCE_PASSWORD_CHANGE", "1").strip() != "0"
+
 # 随机初始密码字符集：去掉易混淆的 0/O/1/l/I，便于管理员口头/文字转达
 _INITIAL_PW_ALPHABET = "23456789abcdefghjkmnpqrstuvwxyz"
 
@@ -1717,6 +1723,8 @@ def _open_credential(data):
 
 def _password_needs_change(user, presented_password=""):
     """命中历史默认密码或带有强制改密标记时，登录不放行正式会话。"""
+    if not ENFORCE_PASSWORD_CHANGE:
+        return False
     if user.get("must_change_password"):
         return True
     return bool(presented_password) and presented_password == LEGACY_DEFAULT_PASSWORD
@@ -3729,7 +3737,7 @@ def api_admin_login():
         return json_error("后台管理员密码尚未初始化，请先执行账号迁移", 503)
     if not check_password_hash(password_hash, password):
         return json_error("后台密码不正确", 401)
-    if password == LEGACY_DEFAULT_PASSWORD:
+    if password == LEGACY_DEFAULT_PASSWORD and ENFORCE_PASSWORD_CHANGE:
         # 后台密码仍是历史默认密码：不放行管理会话，强制先改密
         session["internal_knowledge_base_pending_superadmin"] = True
         return jsonify({"ok": False, "mustChangePassword": True})
@@ -4007,8 +4015,10 @@ def api_admin_user_create():
     user = {"id": uid, "name": name, "org": org, "role": role,
             "password_hash": generate_password_hash(password)}
     store.add_user(user)
-    store.update_user(uid, {"must_change_password": 1})
-    response = {"ok": True, "user": public_user(store.get_user(uid)), "mustChangePassword": True}
+    if ENFORCE_PASSWORD_CHANGE:
+        store.update_user(uid, {"must_change_password": 1})
+    response = {"ok": True, "user": public_user(store.get_user(uid)),
+                "mustChangePassword": bool(ENFORCE_PASSWORD_CHANGE)}
     if generated:
         response["initialPassword"] = password
     return jsonify(response)
@@ -4060,9 +4070,11 @@ def api_admin_user_restore(uid):
         return json_error("该用户未被删除", 400)
     initial_password = generate_initial_password()
     store.restore_user(uid, generate_password_hash(initial_password))
-    store.update_user(uid, {"must_change_password": 1})
+    if ENFORCE_PASSWORD_CHANGE:
+        store.update_user(uid, {"must_change_password": 1})
     return jsonify({"ok": True, "user": public_user(store.get_user(uid, include_deleted=True)),
-                    "initialPassword": initial_password, "mustChangePassword": True})
+                    "initialPassword": initial_password,
+                    "mustChangePassword": bool(ENFORCE_PASSWORD_CHANGE)})
 
 
 @app.route("/api/admin/users/<uid>/reset-password", methods=["POST"])
@@ -4084,7 +4096,7 @@ def api_admin_user_reset_password(uid):
         return json_error(invalid, 400)
     # 管理员重置后用户首登仍需自行改密，避免管理员设置的密码长期流通
     store.update_user(uid, {"password_hash": generate_password_hash(password),
-                            "must_change_password": 1})
+                            "must_change_password": 1 if ENFORCE_PASSWORD_CHANGE else 0})
     return jsonify({"ok": True})
 
 

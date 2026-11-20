@@ -21,6 +21,8 @@ os.environ["SECRET_KEY"] = "internal-kb-test-secret"
 os.environ["SITE_PASSWORD"] = "portal-test-password"
 # 测试用小密钥加速首次生成（生产默认 4096，见 auth_crypto._key_bits）
 os.environ["KB_AUTH_KEY_BITS"] = "2048"
+# 测试强制改密门槛的默认开启行为（本地 .env 可能设了 0；关闭分支用 patch 单测）
+os.environ["KB_ENFORCE_PASSWORD_CHANGE"] = "1"
 
 from app import app  # noqa: E402
 from internal_knowledge_base import routes  # noqa: E402
@@ -937,6 +939,33 @@ class SecurityHardeningTests(unittest.TestCase):
         again = self._login(self.client, self.LEGACY_USER, "fresh-pass-2026")
         self.assertEqual(again.status_code, 200)
         self.assertFalse(again.get_json().get("mustChangePassword"))
+
+    def test_enforce_switch_off_allows_legacy_default_login(self):
+        """KB_ENFORCE_PASSWORD_CHANGE=0（工作站自用模式）：默认密码直接放行，不打待改密标记。"""
+        self._session()
+        with patch.object(routes, "ENFORCE_PASSWORD_CHANGE", False):
+            gate = self._login(self.client, self.LEGACY_USER, "123456")
+            self.assertEqual(gate.status_code, 200)
+            body = gate.get_json()
+            self.assertFalse(body.get("mustChangePassword"))
+            with self.client.session_transaction() as session:
+                self.assertEqual(session.get("internal_knowledge_base_user_id"), self.LEGACY_USER)
+            # 建号不打待改密标记
+            with self.client.session_transaction() as session:
+                session["internal_knowledge_base_superadmin"] = True
+            created = self.client.post(
+                "/internal-knowledge-base/api/admin/users",
+                json=seal_credential(self.client, {"id": "casual", "name": "自用模式",
+                                                   "org": "", "role": "member"}),
+                headers={"X-CSRF-Token": "test-csrf-token"})
+            self.assertEqual(created.status_code, 200)
+            self.assertEqual(store.get_user("casual")["must_change_password"], 0)
+            # 后台 123456 也直接放行
+            store.set_admin_password_hash(generate_password_hash("123456"))
+            admin_ok = self._admin_login("123456")
+            self.assertEqual(admin_ok.status_code, 200)
+            self.assertTrue(admin_ok.get_json().get("ok"))
+            self.assertFalse(admin_ok.get_json().get("mustChangePassword"))
 
     def test_admin_legacy_default_password_forced_change(self):
         store.set_admin_password_hash(generate_password_hash("123456"))
