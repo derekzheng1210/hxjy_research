@@ -7,7 +7,6 @@
 
 const APP_CONFIG = Object.freeze({
   name: '内部知识库',
-  defaultPassword: '123456',
   scoreDimensions: [
     { key: 'inspiration', label: '投资启发性', description: '是否能形成新的投资判断、线索或策略思路' },
     { key: 'depth', label: '研究深度', description: '论证是否充分，数据与逻辑是否扎实、深入' },
