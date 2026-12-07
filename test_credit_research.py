@@ -228,7 +228,7 @@ class PromptTests(unittest.TestCase):
 
         stub = types.ModuleType("bond_detail.service")
         stub.credit_facility_analysis = lambda bond: {"available": False}
-        stub.fetch_instrument_details = lambda code: {}
+        stub.fetch_instrument_details = lambda code, secode="": {}
         stub.rating_compliance_analysis = lambda code: {"status": "unknown"}
         orig_parts = cr._oracle_snapshot_parts
         orig_module = sys.modules.get("bond_detail.service")
@@ -793,10 +793,18 @@ class NormalizationTests(unittest.TestCase):
 
     def test_financial_completeness_warnings_against_baseline(self):
         """主体财务指标缺基准报告期时记入校验警告，矩形缺口可诊断。"""
+        # 日期式period取当前基准interim对应的季末日（此前硬编码06-30，进入11月后
+        # 基准滚到Q3，指标归期2026H1对不上基准2026Q3导致误报缺期）
+        _interim_date = {"Q1": "03-31", "H1": "06-30", "Q3": "09-30"}[
+            cr._report_periods()[1][4:]
+        ]
+        interim_year = cr._report_periods()[1][:4]
         report = _sample_report()
         report["details"]["juyuan_metrics"] = [
-            {"category": "主体财务", "metric": "货币资金", "value": "9.88", "unit": "亿元", "period": "2026-06-30"},
-            {"category": "主体财务", "metric": "营业收入", "value": "23.25", "unit": "亿元", "period": "2025年报"},
+            {"category": "主体财务", "metric": "货币资金", "value": "9.88", "unit": "亿元",
+             "period": f"{interim_year}-{_interim_date}"},
+            {"category": "主体财务", "metric": "营业收入", "value": "23.25", "unit": "亿元",
+             "period": "2025年报"},
         ]
         normalized, warnings = cr.validate_and_normalize(report, BOND)
         self.assertIsNotNone(normalized)

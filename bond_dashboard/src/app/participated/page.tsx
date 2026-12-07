@@ -2,11 +2,14 @@
 
 import { useCallback, useState } from "react";
 import { PageHeader } from "@/components/page-header";
+import { BondSearchInput } from "@/components/bond-search";
 import { BidList } from "@/components/bid-list";
 import { BidFormDialog } from "@/components/bid-form";
 
 export default function ParticipatedPage() {
   const [refreshKey, setRefreshKey] = useState(0);
+  // 标题栏搜索：主体 / 债券简称包含匹配（状态放在页面，记录增删重挂 BidList 后搜索不丢）
+  const [search, setSearch] = useState("");
   const onSaved = useCallback(() => setRefreshKey((k) => k + 1), []);
 
   return (
@@ -15,10 +18,11 @@ export default function ParticipatedPage() {
         title="参与个券"
         description="记录你参与投标的个券（可后续标记中标）"
       >
+        <BondSearchInput value={search} onChange={setSearch} />
         <BidFormDialog defaultType="participated" onSaved={onSaved} />
       </PageHeader>
       <div key={refreshKey}>
-        <BidList type="participated" />
+        <BidList type="participated" search={search} />
       </div>
       <div className="mt-6">
         <p className="mb-2 text-sm font-semibold">操作提示</p>

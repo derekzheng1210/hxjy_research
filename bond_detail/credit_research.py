@@ -774,7 +774,7 @@ def build_snapshot(bond: dict[str, Any]) -> tuple[dict, list[str]]:
     gaps.extend(oracle_gaps)
     instrument = {}
     try:
-        instrument = fetch_instrument_details(raw_code) or {}
+        instrument = fetch_instrument_details(raw_code, str(bond.get("secode") or "")) or {}
     except Exception:  # noqa: BLE001 - 票面条款缺失不阻断快照
         instrument = {}
 

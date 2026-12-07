@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BondSearchInput, keywordMatches } from "@/components/bond-search";
 import { Switch } from "@/components/ui/switch";
 import { SortableHead, useTableSort } from "@/components/table-sort";
 import { StructurePanel } from "@/components/structure-panel";
@@ -32,6 +33,8 @@ export default function ResultsPage() {
   const [bonds, setBonds] = useState<ResultRow[] | null>(null);
   const [clean, setClean] = useState(true); // 信用债口径：剔永续/私募/转债/可交换（PPN 已全站剔除）
   const [error, setError] = useState("");
+  // 标题栏搜索：主体 / 债券简称包含匹配，只过滤表格行
+  const [search, setSearch] = useState("");
 
   const load = useCallback(async (d: string) => {
     setError("");
@@ -79,6 +82,12 @@ export default function ResultsPage() {
     return bonds.filter((b) => !cleanReason(b));
   }, [bonds, clean]);
 
+  // 搜索叠加在信用债口径之上；统计卡片与结构面板仍取 dayBonds（当日口径）
+  const matched = useMemo(
+    () => dayBonds.filter((b) => keywordMatches(search, b.issuer_full_name, b.sec_short_name)),
+    [dayBonds, search],
+  );
+
   const stats = useMemo(() => {
     if (!bonds) return null;
     const totalPlan = dayBonds.reduce((s, b) => s + (b.plan_issue_amount || 0), 0);
@@ -114,7 +123,7 @@ export default function ResultsPage() {
     }),
     []
   );
-  const { sorted, sort, onSort } = useTableSort(dayBonds, valueFns);
+  const { sorted, sort, onSort } = useTableSort(matched, valueFns);
 
   // 结构与分布面板（单日口径，由一级偏离统计迁入）：期限/票面/规模/类型
   const structBonds = useMemo(
@@ -132,7 +141,8 @@ export default function ResultsPage() {
   return (
     <>
       <PageHeader title="历史发行情况" description="按截标日查询历史一级发行结果：票面、利差与认购倍数">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <BondSearchInput value={search} onChange={setSearch} />
           <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-9 w-auto tabular-nums" />
           <Button size="icon" variant="ghost" className="h-9 w-9" onClick={() => load(date)} aria-label="刷新">
             <RefreshCw className="h-4 w-4" />
@@ -208,6 +218,14 @@ export default function ResultsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
+                  {/* 有当日结果但搜索无匹配：保留表头，给出提示行（区别于上方「无已定价发行结果」） */}
+                  {!sorted.length && (
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell colSpan={13} className="py-10 text-center text-sm text-muted-foreground">
+                        无匹配「{search.trim()}」的发行结果
+                      </TableCell>
+                    </TableRow>
+                  )}
                   {sorted.map((b, i) => (
                     <TableRow key={b.security_id || b.sec_short_name || i}>
                       <TableCell className="py-2 font-medium">{b.sec_short_name || "-"}</TableCell>

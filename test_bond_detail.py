@@ -211,6 +211,28 @@ class BondDetailMathTests(unittest.TestCase):
         self.assertTrue(six_month["available"])
         self.assertEqual(six_month["horizon_months"], 6)
         self.assertEqual(six_month["horizon_days"], 182)
+        # 无行权日落在持有区间内
+        self.assertIsNone(result["exercise_in_horizon"])
+
+    def test_holding_return_flags_exercise_date_inside_horizon(self):
+        """期限口径滚到到期（回售日临近）：持有区间内夹着回售日时单列提示，测算仍按持有到期。"""
+        bond = {"effective_maturity_date": "2028-02-01"}
+        details = {
+            "coupon_rate": 2.78, "start_date": "2024-02-01", "maturity_date": "2028-02-01",
+            "payment_mode": "4", "payments_per_year": 1, "payment_day_rules": "02-01",
+            "put_date": "2026-12-07", "redeem_date": "",
+        }
+        result = calculate_holding_returns(bond, details, "2026-11-26", 1.4456, 1.5303, 1.5600)
+        self.assertTrue(result["available"])
+        self.assertFalse(result["crosses_effective_maturity"])
+        self.assertEqual(result["exercise_in_horizon"], {"kind": "put", "date": "2026-12-07"})
+        # 回售日已过或在区间之外：不再提示
+        for valuation_text, expected in (("2026-12-08", None), ("2026-09-01", None)):
+            with self.subTest(valuation_text):
+                later = calculate_holding_returns(
+                    bond, details, valuation_text, 1.4456, 1.5303, 1.5600,
+                )
+                self.assertEqual(later["exercise_in_horizon"], expected)
 
 
     def test_rating_curve_overlay_includes_whole_year_points(self):
@@ -440,6 +462,54 @@ class BondDetailPerformanceCacheTests(unittest.TestCase):
             result = bond_service.fetch_instrument_details("NO_ORACLE_CACHE_TEST.IB")
         connect.assert_not_called()
         self.assertIn("未启用", result["error"])
+
+    def test_instrument_details_prefers_indexed_secode_lookup(self):
+        """TQ_BD_BASICINFO 无 SYMBOL 索引：带 SECODE 时走索引列，查不到再回落 SYMBOL。"""
+        class _FakeConn:
+            def __init__(self, rows):
+                self.rows = rows
+                self.executed = []
+                self.call_timeout = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def cursor(self):
+                return self
+
+            def execute(self, sql, binds):
+                self.executed.append((" ".join(sql.split()), binds["key"]))
+
+            def fetchone(self):
+                return self.rows.pop(0) if self.rows else None
+
+        sample = (2.78, "20240201", "20280201", "4", "1", "02-01", "20280201", "20261207", "19000101", "2.8466+1.1534")
+        with patch.object(bond_service, "_instrument_cache", {}):
+            conn = _FakeConn([sample])
+            with patch.object(bond_service, "connect", return_value=conn):
+                result = bond_service.fetch_instrument_details("102480398.IB", "2040959527")
+            self.assertNotIn("error", result)
+            self.assertEqual(result["put_date"], "2026-12-07")
+            self.assertEqual(result["coupon_rate"], 2.78)
+            self.assertEqual(conn.executed, [("SELECT b.COUPONRATE, b.STARTDATE, b.MATURITYDATE, b.PAYMENTMODE, "
+                                              "b.PAYMENTNUM, b.PERPAYDATE, b.PAYMENTDATE, b.PUTDATE, b.REDEEMDATE, "
+                                              "b.CVTBDEXPIREMEMP FROM TQ_BD_BASICINFO b WHERE b.SECODE = :key "
+                                              "AND b.ISVALID = 1 AND ROWNUM = 1", "2040959527")])
+
+            # SECODE 查不到：回落 SYMBOL；无 SECODE：直接按 SYMBOL
+            for code, secode, rows, expected in (
+                ("SEC_MISS.IB", "STALE", [None, sample], ["STALE", "SEC_MISS"]),
+                ("NO_SEC.IB", "", [sample], ["NO_SEC"]),
+            ):
+                with self.subTest(secode=secode):
+                    conn = _FakeConn(rows)
+                    with patch.object(bond_service, "connect", return_value=conn):
+                        bond_service.fetch_instrument_details(code, secode)
+                    self.assertEqual([key for _, key in conn.executed], expected)
+                    self.assertIn("b.SYMBOL = :key", conn.executed[-1][0])
 
     def test_quote_history_uses_latest_snapshot_per_day(self):
         names = [

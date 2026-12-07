@@ -168,11 +168,13 @@ export function IssueListTable({
   title,
   file,
   maxHeight = 620,
+  emptyText,
 }: {
   bonds: ExcelBond[];
   title?: string;
   file?: string | null;
   maxHeight?: number;
+  emptyText?: string; // 无行时的提示文案（如搜索无匹配）
 }) {
   const valueFns = useMemo(
     () => ({
@@ -245,7 +247,7 @@ export function IssueListTable({
           );
         })}
         {!groups.length && (
-          <div className="px-4 py-10 text-center text-sm text-muted-foreground">暂无债券</div>
+          <div className="px-4 py-10 text-center text-sm text-muted-foreground">{emptyText ?? "暂无债券"}</div>
         )}
       </div>
     </div>

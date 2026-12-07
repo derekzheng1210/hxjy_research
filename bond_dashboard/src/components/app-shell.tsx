@@ -163,8 +163,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      {/* 主区 */}
-      <main className="flex-1 lg:pl-60">
+      {/* 主区：min-w-0 防止宽表格的固有宽度把 flex 子项撑出视口（否则整页横向滚动、标题栏控件被挤出屏幕），
+          约束后宽表格在各自的 overflow-auto 容器内滚动 */}
+      <main className="min-w-0 flex-1 lg:pl-60">
         <div className="px-4 pt-16 pb-10 sm:px-6 lg:px-8 lg:pt-6">{children}</div>
       </main>
       </div>

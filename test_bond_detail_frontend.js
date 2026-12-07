@@ -28,6 +28,9 @@ assert(!script.includes('/summary'), 'bond detail must not call an LLM summary e
 assert(source.includes('利差(BP)'), 'three-month return comparison must display BP spread');
 assert(source.includes('id="rideChart"'), 'riding-return visualization is missing');
 assert(script.includes('horizon_months=${rideMonths}'), '3/6 month riding toggle is not sent to the API');
+// 骑乘收益：持有区间内夹着回售/赎回日（期限口径滚到到期的券）时给出警示，测算仍按持有到期
+assert(script.includes("r.crosses_effective_maturity?'跨到期/行权':ex?'跨'+exText:'可计算'"), 'riding badge must warn when an exercise date falls inside the horizon');
+assert(script.includes('按不回售/赎回、持有至到期测算'), 'riding assumption must state that an in-horizon put/redeem is not exercised');
 assert(script.includes("addEventListener('change',refreshCurveFilter)"), 'curve filter must update locally');
 assert(!script.includes("loadBond(current.bond.code)"), 'curve filter must not reload the whole page');
 assert(script.includes("color:'#d97706'"), 'issuer curve needs a distinct orange color');
@@ -114,6 +117,14 @@ assert(script.includes('[x.term,x.yield,x.name,x.code]'), 'issuer curve points m
 assert(script.includes("c.on('click'"), 'issuer curve chart must register a click handler');
 assert(script.includes('loadBond(code)'), 'clicking a curve point must load that bond');
 assert(script.includes('params.seriesName===\'隐含评级曲线\''), 'rating curve points must not be clickable');
+
+// 期限口径标签：行权期限 / 到期期限；行权日临近不足下限而滚到到期口径的券，标出仍未到的回售/赎回日
+const headerRenderer = script.match(/function renderHeader\(d\)\{([\s\S]*?)\nfunction render\(d\)/);
+assert(headerRenderer, 'bond header renderer is missing');
+assert(headerRenderer[1].includes("b.term_source==='oracle_exercise_date'?'首次行权期限':'到期期限'"), 'term basis label must follow term_source');
+assert(headerRenderer[1].includes("b.term_source==='maturity_date'?[['回售日',b.put_date],['赎回日',b.redeem_date]]"), 'maturity-basis bonds must surface a still-upcoming put/redeem date');
+assert(headerRenderer[1].includes('x[1]>today'), 'only future put/redeem dates may be shown');
+assert(headerRenderer[1].includes('${pendingOptions}'), 'pending option tags must be rendered in the identity header');
 
 // 发行人信用研究支持后台隐藏：AI面板条件渲染，aiOnBondLoaded对面板缺失做守卫
 assert(source.includes('{% if credit_research_visible %}'), 'AI research panel must be conditionally rendered');

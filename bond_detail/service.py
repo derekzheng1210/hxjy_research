@@ -39,7 +39,7 @@ from juyuan_update.unified_excel import (
 HOLDING_DAYS_BY_MONTHS = {3: 91, 6: 182}
 
 # 详情 payload 结构版本：字段增删时递增，确保浏览器 ETag 失效拿到新结构
-DETAIL_SCHEMA_VERSION = "v2"
+DETAIL_SCHEMA_VERSION = "v3"
 
 # 单券持仓占比预警线（%）：超过该值前端标红提示集中度
 HOLDING_RATIO_ALERT_PCT = 20.0
@@ -631,7 +631,7 @@ def issuer_curve_analysis(
     }
 
 
-def fetch_instrument_details(code: str) -> dict[str, Any]:
+def fetch_instrument_details(code: str, secode: str = "") -> dict[str, Any]:
     code = normalize_code(code)
     symbol = bare_code(code)
     with _instrument_lock:
@@ -647,20 +647,26 @@ def fetch_instrument_details(code: str) -> dict[str, Any]:
             # 环境快速降级，避免同步请求长时间阻塞 Web 工作线程。
             conn.call_timeout = ORACLE_INSTRUMENT_TIMEOUT_MS
             cur = conn.cursor()
-            cur.execute(
-                """
+            sql = """
                 SELECT b.COUPONRATE, b.STARTDATE, b.MATURITYDATE,
                        b.PAYMENTMODE, b.PAYMENTNUM, b.PERPAYDATE,
                        b.PAYMENTDATE, b.PUTDATE, b.REDEEMDATE,
                        b.CVTBDEXPIREMEMP
                 FROM TQ_BD_BASICINFO b
-                WHERE b.SYMBOL = :symbol
+                WHERE {where}
                   AND b.ISVALID = 1
                   AND ROWNUM = 1
-                """,
-                {"symbol": symbol},
-            )
-            row = cur.fetchone()
+            """
+            # TQ_BD_BASICINFO 的 SYMBOL 无索引：缓冲区未命中时全表扫描达数十秒，
+            # 必然超出 call_timeout，骑乘收益整模块降级。池内券带聚源 SECODE，
+            # 优先走 SECODE 索引（毫秒级）；按 SECODE 查不到再回落 SYMBOL。
+            row = None
+            if secode:
+                cur.execute(sql.format(where="b.SECODE = :key"), {"key": str(secode)})
+                row = cur.fetchone()
+            if row is None:
+                cur.execute(sql.format(where="b.SYMBOL = :key"), {"key": symbol})
+                row = cur.fetchone()
         if row:
             result = {
                 "coupon_rate": _number(row[0]),
@@ -783,6 +789,16 @@ def calculate_holding_returns(
     if not cashflows:
         return {"available": False, "reason": "Oracle票息/现金流字段暂不可用"}
     horizon_date = valuation_date + timedelta(days=horizon_days)
+    # 期限口径因行权日临近滚到到期后，持有区间内仍夹着回售/赎回日：测算按不回售、
+    # 持有到期进行，单列区间内最近的行权日供前端提示（crosses_effective_maturity 只看有效到期日）
+    exercises_in_horizon = sorted(
+        (value, kind)
+        for kind, value in (
+            ("put", _parse_date(details.get("put_date"))),
+            ("redeem", _parse_date(details.get("redeem_date"))),
+        )
+        if value and valuation_date < value <= horizon_date
+    )
     frequency = max(int(details.get("payments_per_year") or 1), 1)
     residual = actual_yield - curve_yield_now
     actual_future = curve_yield_horizon + residual
@@ -803,6 +819,10 @@ def calculate_holding_returns(
         "horizon_months": horizon_months,
         "assumption": "评级曲线形态与个券相对评级曲线残差保持不变；按Oracle票息结构定价",
         "crosses_effective_maturity": effective_maturity <= horizon_date,
+        "exercise_in_horizon": (
+            {"kind": exercises_in_horizon[0][1], "date": exercises_in_horizon[0][0].isoformat()}
+            if exercises_in_horizon else None
+        ),
         "actual": actual,
         "rating_benchmark": benchmark,
         "excess_return_pct": excess,
@@ -1481,7 +1501,7 @@ def _build_bond_detail_uncached(
     overlay_terms = [row.get("term") for row in issuer_curve.get("peers") or []]
     overlay_terms.append(term)
     rating_curve_points = _rating_curve_overlay(curve_day, curve_name, overlay_terms)
-    details = fetch_instrument_details(code)
+    details = fetch_instrument_details(code, str(bond.get("secode") or ""))
     riding = calculate_holding_returns(
         bond, details, str(yield_payload.get("trade_date") or curve_date),
         current_yield, rating_curve_yield, rating_curve_horizon, horizon_months=horizon_months,

@@ -325,16 +325,30 @@ def _row_to_bond(
     if is_perpetual_bond(str(name or ""), str(option_memo or ""), str(exercise_type or "")):
         return None, "perpetual"
 
-    effective_date, term_source = effective_maturity_date(
-        as_of=as_of,
-        start_date=start_date,
-        maturity_date=maturity_date,
-        option_dates=option_dates,
-        option_memo=str(option_memo or ""),
-    )
-    term = remaining_term(effective_date, as_of)
-    if term is None:
-        return None, "missing_term"
+    # 行权日临近（不足 MIN_REMAINING_TERM）不剔券：跨过该行权日看下一个里程碑
+    # （下一行权日，否则最终到期日）。此前直接按 term_below_minimum 剔除，回售/赎回日
+    # 前 MIN_REMAINING_TERM 起整段消失（3+2、5+2、2+1 等结构普遍中招：详查 404、择券
+    # 不显示），且掉出池后增量刷新不再重判，要等周度全量才回池。被跨过的行权日记入
+    # pending_exercise_date，该日过后增量刷新重判，Oracle 已标记行权/兑付的移除。
+    candidates = _option_dates_from(option_dates)
+    memo = str(option_memo or "")
+    pending_exercise_date = ""
+    while True:
+        effective_date, term_source = effective_maturity_date(
+            as_of=as_of,
+            start_date=start_date,
+            maturity_date=maturity_date,
+            option_dates=candidates,
+            option_memo=memo,
+        )
+        term = remaining_term(effective_date, as_of)
+        if term is None:
+            return None, "missing_term"
+        if term >= MIN_REMAINING_TERM or term_source == "maturity_date":
+            break
+        pending_exercise_date = pending_exercise_date or effective_date.strftime("%Y-%m-%d")
+        candidates = [item for item in candidates if item > effective_date]
+        memo = ""
     if term < MIN_REMAINING_TERM:
         return None, "term_below_minimum"
 
@@ -348,6 +362,8 @@ def _row_to_bond(
         "term": term,
         "term_source": term_source,
         "effective_maturity_date": effective_date.strftime("%Y-%m-%d") if effective_date else "",
+        # 因临近不足下限而被跨过的行权日（YYYY-MM-DD），其余为空
+        "pending_exercise_date": pending_exercise_date,
         "issue_date": issue_date.strftime("%Y-%m-%d") if issue_date else "",
         "implied_rating": rating,
         "issuer": str(issuer or "").strip(),
@@ -471,20 +487,35 @@ def build_incremental_oracle_universe(
     original_secodes = set(bonds_by_secode)
     # 存量券的行权窗口刚过：未行权仍有余额的，期限推进到下一行权日/到期日，
     # 而不是按过期行权日剔除；已全额行权/兑付的由 Oracle 主表重判后移除。
-    passed_secodes = {
-        str(bond.get("secode") or "")
-        for bond in current_payload.get("bonds") or []
-        if bond.get("secode")
-        and (stored_effective := _date(bond.get("effective_maturity_date"))) is not None
-        and stored_effective <= as_of
-    }
-    reprocess = sorted(set(changed_secodes) | passed_secodes)
+    # 行权窗口临近（不足 MIN_REMAINING_TERM）同样重判：重判后滚到到期口径，
+    # 不再被出口的期限下限剔除（否则临近行权日的券每天掉一批且无人捞回）。
+    # 已提前滚到期的券带 pending_exercise_date，该日过后再重判一次。
+    passed_secodes: set[str] = set()
+    near_secodes: set[str] = set()
+    for bond in current_payload.get("bonds") or []:
+        secode = str(bond.get("secode") or "")
+        if not secode:
+            continue
+        stored_effective = _date(bond.get("effective_maturity_date"))
+        pending_exercise = _date(bond.get("pending_exercise_date"))
+        if (stored_effective is not None and stored_effective <= as_of) or (
+            pending_exercise is not None and pending_exercise <= as_of
+        ):
+            passed_secodes.add(secode)
+        elif (
+            stored_effective is not None
+            and bond.get("term_source") != "maturity_date"
+            and remaining_term(stored_effective, as_of) < MIN_REMAINING_TERM
+        ):
+            near_secodes.add(secode)
+    reprocess = sorted(set(changed_secodes) | passed_secodes | near_secodes)
     changed_rows = _fetch_rows_by_secode(conn, reprocess)
     ratings = _fetch_latest_ratings(conn, reprocess)
     entities = _fetch_entity_types(conn, (row[19] for row in changed_rows.values()))
     counts = {
         "incremental_changed_secodes": len(changed_secodes),
         "incremental_passed_exercise": len(passed_secodes),
+        "incremental_near_exercise": len(near_secodes),
     }
 
     for secode in reprocess:

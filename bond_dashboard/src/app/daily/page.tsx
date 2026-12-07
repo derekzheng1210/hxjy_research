@@ -17,6 +17,7 @@ import {
 import { PageHeader } from "@/components/page-header";
 import { StatCard } from "@/components/stat-card";
 import { IssueListTable } from "@/components/issue-list-table";
+import { BondSearchInput, keywordMatches } from "@/components/bond-search";
 import { LoadingState, ErrorState } from "@/components/status-state";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -33,6 +34,9 @@ export default function DailyPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [tab, setTab] = useState("all");
+  // 标题栏搜索：主体 / 债券简称包含匹配，与页签过滤叠加，只作用于清单表
+  // （切换日期不清空，便于逐日跟踪同一发行人）
+  const [search, setSearch] = useState("");
   const [monthDays, setMonthDays] = useState<ExcelCalendarSummary[]>([]);
   const [monthKey, setMonthKey] = useState("");
   const initAuto = useRef(false);
@@ -132,31 +136,40 @@ export default function DailyPage() {
     return { rec, priced, planYi, avgYi: bonds.length ? planYi / bonds.length : null };
   }, [bonds, day]);
 
+  // 页签过滤后叠加搜索；上方统计卡片始终为当日全量口径
   const filtered = useMemo(() => {
-    if (tab === "rec") return bonds.filter((b) => b.recommended);
-    if (tab === "priced") return bonds.filter((b) => b.coupon !== null && b.coupon !== undefined);
-    return bonds;
-  }, [bonds, tab]);
+    const base =
+      tab === "rec"
+        ? bonds.filter((b) => b.recommended)
+        : tab === "priced"
+          ? bonds.filter((b) => b.coupon !== null && b.coupon !== undefined)
+          : bonds;
+    return base.filter((b) => keywordMatches(search, b.issuer, b.name));
+  }, [bonds, tab, search]);
+  const searching = search.trim().length > 0;
 
   return (
     <>
       <PageHeader title="每日一级发行清单" description={`${fmtDateShort(date)} 发行清单`}>
-        <div className="flex items-center gap-1.5">
-          <Button size="icon" variant="outline" className="h-9 w-9" onClick={() => shift(-1)} aria-label="上一个发行日">
-            <ChevronLeft className="h-4 w-4" />
-          </Button>
-          <input
-            type="date"
-            value={date}
-            onChange={(e) => setDate(e.target.value)}
-            className="h-9 rounded-md border bg-background px-3 text-sm tabular-nums"
-          />
-          <Button size="icon" variant="outline" className="h-9 w-9" onClick={() => shift(1)} aria-label="下一个发行日">
-            <ChevronRight className="h-4 w-4" />
-          </Button>
-          <Button size="icon" variant="ghost" className="h-9 w-9" onClick={() => load()} aria-label="刷新">
-            <RefreshCw className="h-4 w-4" />
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <BondSearchInput value={search} onChange={setSearch} />
+          <div className="flex items-center gap-1.5">
+            <Button size="icon" variant="outline" className="h-9 w-9" onClick={() => shift(-1)} aria-label="上一个发行日">
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="h-9 rounded-md border bg-background px-3 text-sm tabular-nums"
+            />
+            <Button size="icon" variant="outline" className="h-9 w-9" onClick={() => shift(1)} aria-label="下一个发行日">
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+            <Button size="icon" variant="ghost" className="h-9 w-9" onClick={() => load()} aria-label="刷新">
+              <RefreshCw className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       </PageHeader>
 
@@ -210,6 +223,7 @@ export default function DailyPage() {
             title={`${fmtDateShort(date)} 发行清单`}
             file={day.file}
             maxHeight={620}
+            emptyText={searching ? `无匹配「${search.trim()}」的债券` : undefined}
           />
         </>
       )}

@@ -28,6 +28,16 @@ from juyuan_update.unified_excel import (
 )
 
 
+def _wuhan_mtn_row(maturity="20280201", option_dates=("20261207",), is_valid=1):
+    """24武汉城投MTN001 主表行：回售日 2026-12-07、最终到期 2028-02-01。"""
+    return (
+        "102480398", "001005", "SEC4", "24武汉城投MTN001", "武汉市城市建设投资开发集团有限公司",
+        "641", "20240201", maturity, "2.8466+1.1534", "",
+        option_dates, None, 0, 1, "", None, is_valid, "1", "20",
+        "COMP1", 20.0,
+    )
+
+
 class ExerciseTermTests(unittest.TestCase):
     def test_expanded_types_exclude_only_project_revenue_note(self):
         self.assertTrue({"311", "321", "611", "612", "621"}.issubset(INCLUDED_BOND_TYPE2))
@@ -94,6 +104,53 @@ class ExerciseTermTests(unittest.TestCase):
         self.assertEqual(bond["effective_maturity_date"], "2028-03-10")
         self.assertGreater(bond["term"], 1.0)
         self.assertLess(bond["term"], 2.0)
+
+    def test_near_exercise_rolls_to_final_maturity(self):
+        """回售日进入下限窗口（不足0.2年）但最终到期仍够长：滚到到期口径留在池内。"""
+        bond, reason = _row_to_bond(_wuhan_mtn_row(), "AAA", date(2026, 11, 27))
+        self.assertIsNone(reason)
+        self.assertEqual(bond["code"], "102480398.IB")
+        self.assertEqual(bond["term_source"], "maturity_date")
+        self.assertEqual(bond["effective_maturity_date"], "2028-02-01")
+        self.assertEqual(bond["pending_exercise_date"], "2026-12-07")
+        self.assertAlmostEqual(bond["term"], 1.1808, places=4)
+
+    def test_exercise_outside_window_keeps_exercise_term(self):
+        """回售日尚在下限窗口之外：沿用行权期限口径，不提前滚到期。"""
+        bond, reason = _row_to_bond(_wuhan_mtn_row(), "AAA", date(2026, 9, 24))
+        self.assertIsNone(reason)
+        self.assertEqual(bond["term_source"], "oracle_exercise_date")
+        self.assertEqual(bond["effective_maturity_date"], "2026-12-07")
+        self.assertEqual(bond["pending_exercise_date"], "")
+
+    def test_near_exercise_rolls_to_next_exercise_date(self):
+        """多行权窗口：首个行权日临近则落到下一个够长的行权日，而非直接跳到最终到期。"""
+        row = _wuhan_mtn_row(maturity="20331207", option_dates=("20261207", "20270607"))
+        bond, reason = _row_to_bond(row, "AAA", date(2026, 11, 27))
+        self.assertIsNone(reason)
+        self.assertEqual(bond["term_source"], "oracle_exercise_date")
+        self.assertEqual(bond["effective_maturity_date"], "2027-06-07")
+        self.assertEqual(bond["pending_exercise_date"], "2026-12-07")
+
+    def test_memo_only_near_exercise_rolls_to_final_maturity(self):
+        """只有条款期限（无 Oracle 行权日）的券：首窗口临近同样滚到到期。"""
+        row = (
+            "102500001", "001005", "SEC5", "25测试GN001", "测试公司",
+            "641", "20251210", "20271210", "1+1", "",
+            None, None, 0, 0, "", None, 1, "1", "20",
+            "COMP1", 5.0,
+        )
+        bond, reason = _row_to_bond(row, "AA+", date(2026, 11, 27))
+        self.assertIsNone(reason)
+        self.assertEqual(bond["term_source"], "maturity_date")
+        self.assertEqual(bond["effective_maturity_date"], "2027-12-10")
+        self.assertEqual(bond["pending_exercise_date"], "2026-12-10")
+
+    def test_near_exercise_with_near_final_maturity_is_dropped(self):
+        """行权日与最终到期都不足下限才是真正临近到期，照旧剔除。"""
+        bond, reason = _row_to_bond(_wuhan_mtn_row(maturity="20270115"), "AAA", date(2026, 11, 27))
+        self.assertIsNone(bond)
+        self.assertEqual(reason, "term_below_minimum")
 
     def test_plus_n_and_named_perpetual_are_excluded(self):
         self.assertTrue(is_perpetual_bond(option_memo="3+N"))
@@ -245,6 +302,94 @@ class ReconciliationTests(unittest.TestCase):
             bonds, counts = build_incremental_oracle_universe(object(), "20260916", current)
         self.assertEqual(bonds, [])
         self.assertEqual(counts.get("term_below_minimum"), 1)
+
+    def test_incremental_rolls_near_exercise_bond_instead_of_dropping(self):
+        """存量券行权日进入下限窗口：重判后滚到到期口径，不再被出口的期限下限剔除。"""
+        current = {
+            "oracle_watermark": "2026-11-27 08:30:00",
+            "bonds": [{
+                "code": "102480398.IB", "secode": "SEC4", "name": "24武汉城投MTN001",
+                "effective_maturity_date": "2026-12-07", "term": 0.1973,
+                "term_source": "oracle_exercise_date",
+            }],
+        }
+        with (
+            patch("juyuan_update.oracle_bonds._fetch_changed_secodes", return_value=set()),
+            patch("juyuan_update.oracle_bonds._fetch_rows_by_secode", return_value={"SEC4": _wuhan_mtn_row()}),
+            patch("juyuan_update.oracle_bonds._fetch_latest_ratings", return_value={"SEC4": "AAA"}),
+            patch("juyuan_update.oracle_bonds._fetch_entity_types", return_value={}),
+        ):
+            bonds, counts = build_incremental_oracle_universe(object(), "20261127", current)
+        self.assertEqual(counts.get("incremental_near_exercise"), 1)
+        self.assertNotIn("term_below_minimum", counts)
+        self.assertEqual([bond["code"] for bond in bonds], ["102480398.IB"])
+        self.assertEqual(bonds[0]["term_source"], "maturity_date")
+        self.assertEqual(bonds[0]["effective_maturity_date"], "2028-02-01")
+        self.assertEqual(bonds[0]["pending_exercise_date"], "2026-12-07")
+        self.assertGreater(bonds[0]["term"], 1.0)
+        # 已滚到到期口径的次日不再触发临近重判（不重拉 Oracle）
+        with (
+            patch("juyuan_update.oracle_bonds._fetch_changed_secodes", return_value=set()),
+            patch("juyuan_update.oracle_bonds._fetch_rows_by_secode", return_value={}) as idle_fetch,
+            patch("juyuan_update.oracle_bonds._fetch_latest_ratings", return_value={}),
+            patch("juyuan_update.oracle_bonds._fetch_entity_types", return_value={}),
+        ):
+            _, next_counts = build_incremental_oracle_universe(
+                object(), "20261128", {**current, "bonds": bonds},
+            )
+        self.assertEqual(next_counts.get("incremental_near_exercise"), 0)
+        self.assertEqual(idle_fetch.call_args.args[1], [])
+        self.assertEqual(next_counts.get("selected"), 1)
+
+    def test_incremental_rejudges_after_pending_exercise_passes(self):
+        """提前滚到到期口径的券：被跨过的行权日过后重判，Oracle 已标记行权的移除。"""
+        rolled = {
+            "code": "102480398.IB", "secode": "SEC4", "name": "24武汉城投MTN001",
+            "effective_maturity_date": "2028-02-01", "term": 1.15,
+            "term_source": "maturity_date", "pending_exercise_date": "2026-12-07",
+        }
+        current = {"oracle_watermark": "2026-12-08 08:30:00", "bonds": [rolled]}
+        for label, row, kept in (
+            ("未行权", _wuhan_mtn_row(), True),
+            ("已全额行权", _wuhan_mtn_row(is_valid=0), False),
+        ):
+            with (
+                patch("juyuan_update.oracle_bonds._fetch_changed_secodes", return_value=set()),
+                patch("juyuan_update.oracle_bonds._fetch_rows_by_secode", return_value={"SEC4": row}),
+                patch("juyuan_update.oracle_bonds._fetch_latest_ratings", return_value={"SEC4": "AAA"}),
+                patch("juyuan_update.oracle_bonds._fetch_entity_types", return_value={}),
+            ):
+                bonds, counts = build_incremental_oracle_universe(object(), "20261208", current)
+            with self.subTest(label):
+                self.assertEqual(counts.get("incremental_passed_exercise"), 1)
+                self.assertEqual(len(bonds) == 1, kept)
+                if kept:
+                    self.assertEqual(bonds[0]["effective_maturity_date"], "2028-02-01")
+                    self.assertEqual(bonds[0]["pending_exercise_date"], "")
+                else:
+                    self.assertEqual(counts.get("invalid"), 1)
+
+    def test_incremental_drops_maturity_basis_bond_near_final_maturity(self):
+        """到期口径且最终到期不足下限：真临近到期照旧剔除，且不必重拉 Oracle。"""
+        current = {
+            "oracle_watermark": "2026-11-27 08:30:00",
+            "bonds": [{
+                "code": "102480398.IB", "secode": "SEC4", "name": "24武汉城投MTN001",
+                "effective_maturity_date": "2027-01-15", "term": 0.1342,
+                "term_source": "maturity_date",
+            }],
+        }
+        with (
+            patch("juyuan_update.oracle_bonds._fetch_changed_secodes", return_value=set()),
+            patch("juyuan_update.oracle_bonds._fetch_rows_by_secode", return_value={}) as fetch_rows,
+            patch("juyuan_update.oracle_bonds._fetch_latest_ratings", return_value={}),
+            patch("juyuan_update.oracle_bonds._fetch_entity_types", return_value={}),
+        ):
+            bonds, counts = build_incremental_oracle_universe(object(), "20261127", current)
+        self.assertEqual(bonds, [])
+        self.assertEqual(counts.get("term_below_minimum"), 1)
+        # 重判集为空：不为此类券发起 Oracle 行查询
+        self.assertEqual(fetch_rows.call_args.args[1], [])
 
     def test_pool_missing_balance_column_forces_full_refresh(self):
         """存量池整体缺 outstanding_amount 键（旧代码全量构建）：强制全量重建补列。"""

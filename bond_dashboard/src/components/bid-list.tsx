@@ -16,6 +16,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { LoadingState, ErrorState, EmptyState } from "@/components/status-state";
 import { SortableHead, useTableSort } from "@/components/table-sort";
+import { keywordMatches } from "@/components/bond-search";
 import { ratingRank, termSortKey, yyRank } from "@/lib/rating-sort";
 import { cn } from "@/lib/utils";
 import type { BidRecord } from "@/lib/types";
@@ -92,7 +93,7 @@ interface WonStats {
   dv01: number; // 组合 DV01（万元）
 }
 
-export function BidList({ type }: { type: "participated" | "won" }) {
+export function BidList({ type, search }: { type: "participated" | "won"; search: string }) {
   const [bids, setBids] = useState<BidRecord[] | null>(null);
   const [vals, setVals] = useState<Record<string, Valuation>>({});
   const [valDate, setValDate] = useState("");
@@ -141,7 +142,12 @@ export function BidList({ type }: { type: "participated" | "won" }) {
     }),
     [vals]
   );
-  const { sorted, sort, onSort } = useTableSort(bids ?? [], valueFns);
+  // 标题栏搜索（主体 / 债券简称）：只过滤表格行，顶部汇总与指标卡保持全量口径
+  const matched = useMemo(
+    () => (bids ?? []).filter((b) => keywordMatches(search, b.issuer, b.bondName)),
+    [bids, search],
+  );
+  const { sorted, sort, onSort } = useTableSort(matched, valueFns);
 
   async function remove(id: string) {
     if (!confirm("确认删除该条记录？")) return;
@@ -225,6 +231,15 @@ export function BidList({ type }: { type: "participated" | "won" }) {
 
   const stats = wonStats(bids);
 
+  // 搜索生效时：提示命中笔数；中标页表尾合计改为筛选后行的合计（与可见行一致）
+  const searching = search.trim().length > 0;
+  const footStats = stats && searching ? wonStats(matched) : stats;
+  const matchHint = searching && (
+    <span className="ml-2 text-[11px]">
+      匹配 <span className="font-semibold text-foreground">{matched.length}</span> 笔
+    </span>
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
@@ -233,6 +248,7 @@ export function BidList({ type }: { type: "participated" | "won" }) {
             中标组合 <span className="font-semibold text-foreground">{stats.count}</span> 笔，合计{" "}
             <span className="font-semibold text-foreground">{stats.amountSum.toFixed(1)}</span> 亿元
             {valDate && <span className="ml-2 text-[11px]">估值日 {valDate.slice(5).replace("-", "/")}（DM）</span>}
+            {matchHint}
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">
@@ -241,6 +257,7 @@ export function BidList({ type }: { type: "participated" | "won" }) {
             {valDate && (
               <span className="ml-2 text-[11px]">估值日 {valDate.slice(5).replace("-", "/")}（DM）</span>
             )}
+            {matchHint}
           </p>
         )}
         <Button size="sm" variant="ghost" onClick={load}>
@@ -312,6 +329,14 @@ export function BidList({ type }: { type: "participated" | "won" }) {
             </TableRow>
           </TableHeader>
           <TableBody>
+            {/* 有记录但搜索无匹配：保留表头与汇总，给出提示行 */}
+            {!sorted.length && (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={12} className="py-10 text-center text-sm text-muted-foreground">
+                  没有匹配「{search.trim()}」的记录
+                </TableCell>
+              </TableRow>
+            )}
             {sorted.map((b) => (
               <TableRow key={b.id}>
                 <TableCell>
@@ -381,36 +406,36 @@ export function BidList({ type }: { type: "participated" | "won" }) {
               </TableRow>
             ))}
           </TableBody>
-          {isWon && stats && (
+          {isWon && footStats && sorted.length > 0 && (
             <TableFooter>
               <TableRow className="bg-muted/60">
                 <TableCell>
-                  <div className="font-semibold">合计 / 加权</div>
-                  <div className="text-[11px] font-normal text-muted-foreground">{stats.count} 笔</div>
+                  <div className="font-semibold">{searching ? "筛选合计 / 加权" : "合计 / 加权"}</div>
+                  <div className="text-[11px] font-normal text-muted-foreground">{footStats.count} 笔</div>
                 </TableCell>
                 <TableCell className="text-center text-muted-foreground/60">-</TableCell>
                 <TableCell className="text-right tabular-nums font-bold">
-                  {stats.amountSum.toFixed(1)}
+                  {footStats.amountSum.toFixed(1)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums font-semibold">
-                  {stats.wCoupon !== null ? stats.wCoupon.toFixed(3) : "-"}
-                  {stats.couponCount < stats.count && <span className="text-destructive">*</span>}
+                  {footStats.wCoupon !== null ? footStats.wCoupon.toFixed(3) : "-"}
+                  {footStats.couponCount < footStats.count && <span className="text-destructive">*</span>}
                 </TableCell>
                 <TableCell className="text-center text-muted-foreground/60">-</TableCell>
                 <TableCell className="text-center text-muted-foreground/60">-</TableCell>
                 <TableCell className="text-right tabular-nums font-semibold">
-                  {stats.wCoupon !== null && stats.wVal !== null ? (
-                    <span className={cn((stats.wVal - stats.wCoupon) * 100 < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
-                      {((stats.wVal - stats.wCoupon) * 100 >= 0 ? "+" : "")}
-                      {((stats.wVal - stats.wCoupon) * 100).toFixed(1)}
+                  {footStats.wCoupon !== null && footStats.wVal !== null ? (
+                    <span className={cn((footStats.wVal - footStats.wCoupon) * 100 < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400")}>
+                      {((footStats.wVal - footStats.wCoupon) * 100 >= 0 ? "+" : "")}
+                      {((footStats.wVal - footStats.wCoupon) * 100).toFixed(1)}
                     </span>
                   ) : (
                     "-"
                   )}
                 </TableCell>
                 <TableCell className="text-right tabular-nums font-semibold" colSpan={2}>
-                  {stats.wVal !== null ? `${stats.wVal.toFixed(3)}%` : "-"}
-                  {stats.valCount < stats.count && <span className="text-destructive">*</span>}
+                  {footStats.wVal !== null ? `${footStats.wVal.toFixed(3)}%` : "-"}
+                  {footStats.valCount < footStats.count && <span className="text-destructive">*</span>}
                 </TableCell>
                 <TableCell className="text-center text-muted-foreground/60">-</TableCell>
                 <TableCell className="text-center text-muted-foreground/60">-</TableCell>

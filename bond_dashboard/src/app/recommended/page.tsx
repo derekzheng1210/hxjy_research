@@ -9,6 +9,7 @@ import { StatCard } from "@/components/stat-card";
 import { LoadingState, ErrorState, EmptyState } from "@/components/status-state";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { BondSearchInput, keywordMatches } from "@/components/bond-search";
 import { PledgeBadge, YYAdjBadge, YYBadge } from "@/components/rating-badges";
 import { useIssuerDrilldown } from "@/components/issuer-drilldown";
 import {
@@ -102,10 +103,9 @@ export default function RecommendedPage() {
 
   const filtered = useMemo(() => {
     if (!bonds) return [];
-    const q = search.trim().toLowerCase();
     return bonds
       .filter((b) => b.date >= dateFrom && b.date <= dateTo)
-      .filter((b) => !q || (b.issuer ?? "").toLowerCase().includes(q) || b.name.toLowerCase().includes(q))
+      .filter((b) => keywordMatches(search, b.issuer, b.name))
       .sort((a, b) => b.date.localeCompare(a.date));
   }, [bonds, dateFrom, dateTo, search]);
 
@@ -165,14 +165,8 @@ export default function RecommendedPage() {
         title="推荐个券"
         description="每日发行清单中「是否推荐=是」的个券汇总"
       >
-        <div className="flex items-center gap-2">
-          <Input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="搜索主体 / 债券"
-            className="h-9 w-44"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <BondSearchInput value={search} onChange={setSearch} />
           <Input
             type="date"
             value={dateFrom}
