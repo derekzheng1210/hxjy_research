@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -243,6 +244,39 @@ def list_quote_history() -> list[str]:
     if not HISTORY_DIR.is_dir():
         return []
     return sorted(path.name for path in HISTORY_DIR.glob("????????_??????.json"))
+
+
+@lru_cache(maxsize=224)
+def _compact_quotes(path: Path, mtime_ns: int, size: int) -> bytes:
+    # Historical files are several MB each. Keep only the serialized yield
+    # pairs in a bounded cache, never populate load_json's general cache here.
+    snapshot = json.loads(path.read_bytes())
+    quotes = [
+        [row["code"], valid_yield(row.get("bid_yield")), valid_yield(row.get("ofr_yield"))]
+        for row in snapshot["quotes"] if row.get("code")
+    ]
+    if not quotes:
+        raise ValueError("empty snapshot")
+    return json.dumps(quotes, separators=(",", ":")).encode()
+
+
+def picker_quote_day(day: str) -> bytes:
+    """Only quote codes and yields. No portfolio or selection is required."""
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+        raise ValueError("invalid day")
+    datetime.strptime(day, "%Y-%m-%d")
+    entries = []
+    for path in sorted(HISTORY_DIR.glob(day.replace("-", "") + "_??????.json")):
+        at = _history_filename_to_at(path.name)
+        if not at:
+            continue
+        try:
+            stat = path.stat()
+            data = _compact_quotes(path, stat.st_mtime_ns, stat.st_size)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            data = b"null"  # A missing snapshot is not zero coverage.
+        entries.append(json.dumps(at).encode() + b":" + data)
+    return b"{" + b",".join(entries) + b"}"
 
 
 def load_snapshot() -> dict[str, Any]:
@@ -677,6 +711,7 @@ def data_version(*paths: Path) -> str:
         # 债券池单独变化（如管理页强制应用候选池、池结构修复）也要失效择券缓存；
         # 日常任务里池与估值同轮更新，此前仅靠估值文件联动失效。
         DATA_DIR / "bond_static.json",
+        DATA_DIR / "portal_data.json",
         EMOTION_HISTORY_PATH,
         COUNTERPARTY_LIMITS_PATH,
         PREFERENCES_PATH,

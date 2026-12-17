@@ -1,0 +1,60 @@
+.status-strip #marketError{min-width:0;flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#emotionPanel{container-type:inline-size;font-variant-numeric:tabular-nums}
+#emotionPanel .panel-head{height:auto;min-height:38px;flex-wrap:wrap;padding-block:5px}
+#emotionPanel .right{gap:18px}
+#emotionPanel a{font-size:12px;color:#1467cb;text-decoration:none;font-weight:500}
+#emotionPanel a:hover{text-decoration:underline}
+#emotionPanel button{cursor:pointer}
+.emotion-grid{display:grid;grid-template-columns:clamp(322px,32%,410px) minmax(0,1fr);gap:20px}
+.emotion-scores{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.emotion-scores button,#emotionMetrics button,.detail-chip,#rangeToolbar button{
+  background:#fff;border:1px solid var(--line);border-radius:5px;color:#3d506b;
+}
+.emotion-scores button{display:grid;align-content:center;gap:1px;padding:6px 10px;text-align:left;background:#f8fafc}
+.emotion-scores span{font-weight:600;font-size:12px}
+.emotion-scores strong{font-size:21px;line-height:1.25;letter-spacing:-.4px}
+.emotion-scores small{color:var(--muted);font-size:11px}
+.emotion-scores em{font-size:11px;font-style:normal;font-weight:500;margin-left:6px;letter-spacing:0}
+#emotionPanel .good{color:#087953}
+#emotionPanel .bad{color:#bf3945}
+#emotionPanel button[aria-pressed=true]{border-color:#8bbdfc;background:#edf5ff;color:#105fbe}
+#emotionPanel button:hover{border-color:var(--blue)}
+.emotion-trend{min-width:0;align-self:center}
+.chart-toolbar,#rangeToolbar,#emotionLegend,.legend-item,#emotionContext,.detail-title,.detail-list{
+  display:flex;align-items:center;flex-wrap:wrap;gap:5px
+}
+.chart-toolbar{justify-content:space-between;margin-bottom:3px}
+#rangeToolbar{gap:3px}
+#rangeToolbar button{font-size:11px;min-width:31px;height:23px;padding:0 5px}
+#emotionLegend{font-size:11px;gap:12px;color:#425772}
+.legend-line{width:15px;height:3px;border-radius:2px}
+.chart-wrap{height:111px;position:relative}
+.chart-wrap svg{fill:#66758a;font-size:10px;display:block;width:100%;height:100%;touch-action:pan-y}
+#emotionCursor,#emotionTip{position:absolute;pointer-events:none}
+#emotionCursor{top:7px;bottom:18px;border-left:1px dashed #8297b2}
+#emotionTip{top:1px;z-index:6;border-radius:5px;box-shadow:0 4px 14px #17203326;background:#15263bf5;color:white;padding:7px 10px;font-size:11px;line-height:1.7;max-width:100%}
+#emotionTip b{font-size:12px}
+#emotionTip .legend-item{justify-content:space-between;gap:8px}
+#emotionContext{font-size:11px;min-height:20px}
+#emotionContext button{background:none;border:0;color:#1467cb;padding:0 4px;font-size:11px}
+#emotionContext strong{color:#334b6a}
+#emotionMetrics{display:flex;flex-wrap:wrap;gap:5px;border-top:1px solid #e8edf4;padding:7px 12px}
+#emotionMetrics button{flex:1 0 auto;padding:4px 6px;font-size:11px;white-space:nowrap;border-color:transparent;background:#f5f7fb}
+#emotionMetrics b{margin-left:6px;font-size:12px}
+.emotion-details{display:none;padding:10px 12px;border-top:1px solid var(--line)}
+.emotion-details.open{display:grid;gap:8px}
+.detail-group{display:grid;grid-template-columns:64px 1fr;align-items:start}
+.detail-title{font-size:12px;line-height:25px;color:#425772;font-weight:600}
+.detail-chip{padding:4px 7px;font-size:11px}
+.detail-chip b{margin-inline:3px}
+.emotion-watch{display:flex;align-items:center;flex-wrap:wrap;gap:12px;font-size:12px}
+@container (max-width:760px){
+  .emotion-grid{grid-template-columns:1fr;gap:9px}
+  .emotion-scores{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .emotion-scores button{padding:5px}
+  .emotion-scores strong{font-size:18px}
+}
+@container (max-width:570px){
+  .emotion-scores{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .detail-group{grid-template-columns:1fr}
+}

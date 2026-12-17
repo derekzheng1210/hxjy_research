@@ -84,6 +84,7 @@ const ratedRow = new Array(32).fill(null);
 ratedRow[10] = 'BB+';
 assert.strictEqual(toBond(ratedRow).ir, 'BB+');
 
+const pickerCollator=new Intl.Collator('zh',{numeric:true});
 eval(functionSource('compareSort', 'sortBy'));
 assert.strictEqual(compareSort(null, 1, 'asc'), 1);
 assert.strictEqual(compareSort(null, 1, 'desc'), 1);
@@ -118,7 +119,7 @@ assert(source.includes('上日日终'));
 assert(source.includes('上日日初'));
 assert(source.includes('id="setMoverCustomBaseline"'));
 assert(source.includes('DEFAULT_MOVER_SETTINGS={threshold_bp:2'));
-assert(source.includes('META.ofr_movers'));
+assert(source.includes('data.meta.ofr_movers=movers'));
 assert(source.includes('Ofr变动'));
 assert(!source.includes('absDeltaBp'));
 assert(!source.includes('|变动|'));
@@ -130,13 +131,43 @@ assert(source.includes("only630Ok&&b.rating630!=='ok'"));
 assert(source.includes("['onlyCredit','only630Ok'].forEach(id=>document.getElementById(id).checked=true)"));
 assert(source.includes("base:moverView?'二级择券Ofr异动债券'")); // 2026-11-20 起 CSV/Excel 共用 buildExportData，文件名由 base 拼后缀
 assert(source.includes('id="tier2EmotionValue"'));
-assert(source.includes('e.tier2_capital||{}'));
-assert(source.includes('legend-line tier2'));
-assert(source.includes("value:p=>n((p.tier2_capital||{}).value)"));
-assert(source.includes('function drawEmotionDaySeparators'));
-assert(source.includes('if(state.range<=1)return'));
-assert(source.includes("c.setLineDash([3,3])"));
-assert(source.includes('day.slice(5)'));
+const chart = fs.readFileSync('static/secondary_emotion.js','utf8');
+new Function(chart);
+assert(source.includes('secondary_emotion.js'));
+assert(chart.includes('archived(p.tier2_capital)'));
+assert(chart.includes('function drawEmotionDaySeparators'));
+assert(chart.includes('stroke-dasharray="3 3"'));
+assert(chart.includes('day.slice(5)'));
+assert(chart.includes("addEventListener('pointermove'"));
+const samples = [
+  {code:'1.IB',ytm:2,bid:2.02,ofr:1.96,term:1,rating:'AAA'},
+  {code:'2.IB',ytm:2,bid:null,ofr:1.98,term:3,rating:'AAA'},
+  {code:'3.IB',ytm:2,bid:2.03,ofr:null,term:3,rating:'AA+'},
+  {code:'4.IB',ytm:2,bid:null,ofr:null,term:4,rating:'AA+'}
+];
+// Run the page's actual aggregation and filtering functions in isolation.
+const mathSource = fs.readFileSync('static/secondary_quotes.js','utf8');
+samples.forEach((b,i)=>b.offset=i*2);
+const model = new Function('BONDS','n','window', mathSource+chart.replace(
+  'return {init,sync,reset,draw};',
+  'return {describe,archived,indexQuotes:rows=>quoteMath.indexQuotes(rows,BONDS,new Map()),filter(f){facets=f;return restrict(BONDS)}};'
+) + ';return window.pickerEmotion;')(samples,n,{});
+const stats = model.describe(samples);
+assert.deepStrictEqual(stats,{pool:4,count:1,bid:2,ofr:2,value:-1,width:6,coverage:25,bidRate:50,ofrRate:50});
+assert.equal(model.describe([]).coverage,null);
+assert.equal(model.describe(samples.slice(1)).value,null);
+assert.equal(model.describe(samples.slice(1)).coverage,0);
+assert.deepStrictEqual(model.filter({rating:'AAA',term:'1-3Y'}),[samples[1]]);
+assert.deepStrictEqual(model.filter({term:'≤1Y'}),[samples[0]]);
+assert.equal(model.archived({count:2,value:-1}).coverage,null);
+assert.equal(model.archived({count:4,value:1,breakdown:{implied_rating:[
+  {count:1,width:8,pool:5},{count:3,width:4,pool:7}]}}).width,5);
+const past=model.indexQuotes([['1',2.1,2.05],['1.IB',2.5,1.99],['2',2.02,1.98]]);
+assert.equal(past.market.count,1);
+assert.equal(past.market.coverage,25);
+assert.equal(past.market.width,4);
+assert.equal(model.describe([samples[0]],past.snapshot).value,null);
+assert.equal(model.describe([samples[0]],past.snapshot).ofrRate,100);
 assert(source.includes('window.setInterval(checkUpdate,10000)'));
 assert(!source.includes('id="recommendList"'));
 assert(!source.includes('共享筛选预设'));
@@ -195,8 +226,8 @@ assert(matches({ ...ibBond, ir: 'BB+' }, { ...noFilter, ir: ['BB+', 'BBB-'] }));
 eval(functionSource('holdingTitle', 'renderMoverTable'));
 assert.strictEqual(holdingText({ holding: 2.0, outstanding: 15, holdingRatio: 13.33 }), '13.3%');
 assert.strictEqual(holdingText({ holding: null, outstanding: 5, holdingRatio: null }), '-');
-assert(holdingTitle({ holding: null }).includes('信评门户无此券持仓'));
-assert(holdingTitle({ holding: 2.0, outstanding: 15, holdingRatio: 13.33 }).includes('信评持仓 2.0亿'));
+assert(holdingTitle({ holding: null }).includes('无此券持仓'));
+assert(holdingTitle({ holding: 2.0, outstanding: 15, holdingRatio: 13.33 }).includes('持仓 2.0亿'));
 assert(holdingTitle({ holding: 2.0, outstanding: 15, holdingRatio: 13.33 }).includes('债券余额 15.0亿'));
 assert(holdingTitle({ holding: 0.5, outstanding: null, holdingRatio: null }).includes('债券余额缺失'));
 

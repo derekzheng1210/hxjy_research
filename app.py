@@ -1197,16 +1197,8 @@ def bond_picker():
 @app.route("/secondary-bond-picker")
 @login_required
 def secondary_bond_picker():
-    payload = get_picker_payload()
-    return render_portal_template(
-        "secondary_bond_picker.html",
-        "secondary_bond_picker",
-        bond_data=payload["bonds_json"],
-        market_meta=payload["meta_json"],
-        data_version=payload["version"],
-        timestamp=payload["timestamp"],
-        total=len(payload["bonds"]),
-    )
+    # Load the large quote payload through the ETag-aware API, off the UI thread.
+    return render_portal_template("secondary_bond_picker.html", "secondary_bond_picker")
 
 
 def _ensure_latest_emotion(snapshot):
@@ -1286,13 +1278,27 @@ def bond_picker_market_meta(include_emotion=True):
 def api_bond_picker_data():
     _ensure_latest_emotion(load_broker_snapshot())
     version = bond_picker_data_version()
-    if request.if_none_match.contains(version):
+    if request.if_none_match.contains_weak(version):
         response = Response(status=304)
         response.set_etag(version)
         return response
     payload = get_picker_payload()
     response = Response(payload["api_json"], mimetype="application/json")
     response.set_etag(version)
+    response.headers["Cache-Control"] = "private, no-cache"
+    return response
+
+
+@app.get("/api/secondary-bond-picker/quotes/<day>")
+@login_required
+def api_picker_quote_day(day):
+    from broker_market.storage import picker_quote_day
+
+    try:
+        payload = picker_quote_day(day)
+    except ValueError:
+        return jsonify(error="日期格式应为 YYYY-MM-DD"), 400
+    response = Response(payload, mimetype="application/json")
     response.headers["Cache-Control"] = "private, no-cache"
     return response
 

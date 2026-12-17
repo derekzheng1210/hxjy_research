@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,6 +25,26 @@ class BondPickerMarketApiTests(unittest.TestCase):
         etag = response.headers["ETag"]
         cached = self.client.get("/api/bond-picker/data", headers={"If-None-Match": etag})
         self.assertEqual(cached.status_code, 304)
+        compressed = self.client.get("/api/secondary-bond-picker/data",
+                                     headers={"If-None-Match": "W/" + etag})
+        self.assertEqual(compressed.status_code, 304)
+
+    def test_picker_quote_day_only_returns_yields_and_preserves_gaps(self):
+        url = "/api/secondary-bond-picker/quotes/"
+        with TemporaryDirectory(dir=Path.cwd()) as tmp, patch.object(storage, "HISTORY_DIR", Path(tmp)):
+            snapshot = Path(tmp) / "20261216_100000.json"
+            snapshot.write_text('{"quotes":[{"code":"A.IB","ofr_yield":2.12,"name":"A"}]}')
+            (Path(tmp) / "20261216_110000.json").write_text("bad json")
+            self.assertEqual(self.client.get(url + "2026-12-16").get_json(), {
+                "2026-12-16 10:00:00": [["A.IB", None, 2.12]],
+                "2026-12-16 11:00:00": None,
+            })
+            snapshot.write_text('{"quotes":[{"code":"A.IB","bid_yield":2.1}]}')
+            self.assertEqual(self.client.get(url + "2026-12-16").get_json()["2026-12-16 10:00:00"],
+                             [["A.IB", 2.1, None]])
+            self.assertEqual(self.client.get(url + "2026-12-17").get_json(), {})
+            self.assertEqual(self.client.get(url + "2026-13-17").status_code, 400)
+            self.assertEqual(self.client.get(url + "*").status_code, 400)
 
     def test_preferences_round_trip_without_shared_presets(self):
         self.authenticate()
