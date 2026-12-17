@@ -2528,9 +2528,13 @@ def _append_roadshow_calendar_sheet(wb, items, week_start):
                 continue
             end = _roadshow_cal_minutes(item.get("end_time"))
             end = end if end and end > start else start + 60  # 未填结束时间默认 1 小时
-            blocks.append({"item": item,
-                           "start": max(start, ROADSHOW_CAL_START_MIN),
-                           "end": min(end, ROADSHOW_CAL_END_MIN)})
+            start = max(start, ROADSHOW_CAL_START_MIN)
+            end = min(end, ROADSHOW_CAL_END_MIN)
+            if end <= start:
+                # 整段贴在网格边界外（如 20:00 后开始的晚间路演）：clamp 后零长度，
+                # 与前端一致保底展示一格（落在网格下缘），否则 merge_cells 起止行倒挂报 500
+                end = start + ROADSHOW_CAL_SLOT_MIN
+            blocks.append({"item": item, "start": start, "end": end})
         blocks.sort(key=lambda b: (b["start"], -b["end"]))
         clusters, tracks = [], 1
         for block in blocks:
@@ -2606,9 +2610,13 @@ def _append_roadshow_calendar_sheet(wb, items, week_start):
                 or item.get("meeting_room") or ""
             institution = item.get("institution", "")
             organizer_suffix = f"（主约:{item['organizer']}）" if item.get("organizer") else ""
+            # 色块时间文字用原始 event_time/end_time（与前端一致），clamp 只影响摆放位置：
+            # 用 block 的 clamp 后时间会把贴边路演的时段标错（如 20:00-21:00 标成 20:00-20:30）
+            time_label = str(item.get("event_time", ""))[11:16]
+            if item.get("end_time"):
+                time_label += f"-{str(item['end_time'])[11:16]}"
             lines = [item.get("topic") or "未填主题",
-                     f"{block['start'] // 60:02d}:{block['start'] % 60:02d}"
-                     f"-{block['end'] // 60:02d}:{block['end'] % 60:02d} · {item.get('presenter', '')}{organizer_suffix}",
+                     f"{time_label} · {item.get('presenter', '')}{organizer_suffix}",
                      " · ".join(part for part in (institution, ROADSHOW_FORMATS.get(item.get("format"), ""), meta) if part)]
             accent = Side(style="thick", color=style["accent"])
             for row in range(r0, r1 + 1):

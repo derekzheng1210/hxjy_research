@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding as asym_padding, rsa
+from openpyxl import load_workbook
 from werkzeug.security import generate_password_hash
 
 
@@ -180,6 +181,52 @@ class InternalKnowledgeBaseTest(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertFalse(cache_path.exists())
         self.assertEqual(store.pdf_caches(), [])
+
+    def test_roadshow_export_with_out_of_grid_events(self):
+        """回归：周历网格为 08:00–20:00，20:00 后开始的路演 clamp 后零长度，
+        merge_cells 起止行倒挂曾致导出 500（2026-12-15T20:00 场真实触发）。
+        修复后保底展示网格下缘一格，色块文字保留原始时间不被 clamp 失真。"""
+        store.add_user({
+            "id": "admin-user", "name": "行政", "org": "固收中心", "role": "admin",
+            "password_hash": generate_password_hash("admin-password"),
+        })
+        cases = [
+            ("2026-10-12T20:00", ""),                 # 20:00 开始且未填结束时间（原 500 触发场景）
+            ("2026-10-12T20:30", "2026-10-12T22:00"),  # 整段在网格边界外
+            ("2026-10-13T07:30", "2026-10-13T07:50"),  # 结束时间早于 08:00
+            ("2026-10-13T10:00", "2026-10-13T11:00"),  # 正常网格内
+        ]
+        for i, (event_time, end_time) in enumerate(cases):
+            store.add_roadshow_item({
+                "id": f"roadshow-test-{i}", "eventTime": event_time, "endTime": end_time,
+                "format": "online", "institution": "测试机构", "organizer": "",
+                "meetingRoom": "", "tencentMeetingId": "123456", "presenter": "主讲",
+                "topic": f"路演{i}", "createdById": "admin-user", "createdByName": "行政",
+            })
+        with self.client.session_transaction() as session:
+            session["internal_knowledge_base_user_id"] = "admin-user"
+        response = self.client.get(
+            "/internal-knowledge-base/api/roadshow-schedule/export?week=2026-10-12")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("spreadsheetml", response.mimetype)
+        workbook = load_workbook(io.BytesIO(response.data))
+        self.assertIn("周历视图", workbook.sheetnames)
+        texts = [str(c.value) for row in workbook["周历视图"].iter_rows()
+                 for c in row if c.value]
+        # 贴边场仍出现在周历色块中，且时间文字用原始 event_time（20:00，非 clamp 后的 19:30）
+        self.assertTrue(any("路演0" in t and "20:00" in t for t in texts), texts)
+        self.assertTrue(any("路演2" in t and "07:30" in t for t in texts), texts)
+        self.assertTrue(any("路演3" in t for t in texts), texts)
+        # 主表不受周历网格边界影响，四条记录全量导出
+        main = [str(c.value) for row in workbook["路演安排"].iter_rows() for c in row if c.value]
+        for i in range(4):
+            self.assertIn(f"路演{i}", main)
+
+    def test_roadshow_export_denied_to_non_admin(self):
+        with self.client.session_transaction() as session:
+            session["internal_knowledge_base_user_id"] = "member"
+        response = self.client.get("/internal-knowledge-base/api/roadshow-schedule/export")
+        self.assertEqual(response.status_code, 403)
 
     def test_knowledge_search_defaults_to_all_report_types(self):
         filters = _parse_knowledge_filters({"period": "all"})
