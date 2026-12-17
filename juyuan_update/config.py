@@ -53,6 +53,7 @@ CURVE_DEFS = {
 }
 
 STRATEGY_CURVE_DEFS = {
+    "国债": "中债国债收益率曲线",
     "国开债": CURVE_DEFS["国开债"],
     "中短票AAA": CURVE_DEFS["中短票AAA"],
     "中短票AA+": CURVE_DEFS["中短票AA+"],
@@ -64,6 +65,7 @@ STRATEGY_CURVE_DEFS = {
 # CNBD curve codes in your database; empty values use name discovery fallback.
 CURVE_CODE_OVERRIDES = {
     "国开债": "269",
+    "国债": "203",
     "中短票AAA+": "260",
     "中短票AAA": "214",
     "中短票AA+": "216",

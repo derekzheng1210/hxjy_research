@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>信用骑乘策略</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#162c45;background:#f3f6fa;font:14px/1.6 "Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,.wrap{max-width:1550px;margin:auto;padding:0 3vw}header{background:white;border-bottom:1px solid #dfe6ef}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:1px}h2{font-size:16px;margin-bottom:10px}h2 small{font-weight:400;margin-left:12px}
+small,.note,.meta{color:#61758a;font-size:12px}.top,.line,.row,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.top{padding:19px 0;justify-content:space-between}
+.logo{display:inline-grid;place-items:center;background:#175bcb;border-radius:9px;width:36px;height:36px}
+button,select,input{font:inherit;color:inherit;border:1px solid #d6e0eb;border-radius:6px;padding:6px 10px;background:white;cursor:pointer}button:hover,select:hover{border-color:#2463ce;color:#195bbf}
+nav{gap:26px}nav button{font-weight:600;border:none;color:#5a6c81;border-bottom:3px solid transparent;border-radius:0;padding:11px 2px}nav button.active{color:#1459c0;border-color:#1664da}
+main{padding-bottom:32px}.panel,details.box{margin-top:16px;padding:20px;background:#fff;border:1px solid #e0e7ef;border-radius:12px}
+.line{gap:12px 20px}.line label{display:flex;gap:7px;align-items:center}summary{cursor:pointer;color:#175bbb}details .line{margin-top:12px}
+input[type=number]{width:74px;cursor:text;padding:5px}input[type=checkbox]{accent-color:#2061cd;margin:0}
+#filters{margin-top:14px;border-top:1px solid #eef1f6;padding-top:12px}.primary{background:#155ac5;color:white;border-color:#155ac5}.primary:hover{color:white;background:#124b9f}
+.chart{height:375px}.medium{height:285px}.large{height:460px}.note{margin-top:9px}.scroll{overflow:auto;max-height:530px}table{background:white;border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
+th,td{padding:10px 12px;text-align:right;border-bottom:1px solid #eef2f7;white-space:nowrap}th{background:#f3f7fc;position:sticky;top:0;color:#445a72;z-index:1}td:first-child,th:first-child{text-align:left}tbody tr:hover,tr.focus{background:#eff6ff}th[data-key],tr[data-id]{cursor:pointer}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+.tile{padding:15px 17px;border:1px solid #dce5ef;background:#fff;border-radius:10px;text-align:left;min-width:0}.tile strong{display:block;color:#1559b9;font-size:23px;margin:3px 0}.tile span{display:block;color:#425971;font-size:13px}.tile em{font-style:normal;font-weight:bold;color:#203851}
+.tile.active{border-color:#3479df;box-shadow:inset 0 3px #3479df}.good{color:#057d70}.bad{color:#c44e3c}.row{justify-content:space-between;margin-bottom:10px}.row h2{margin:0}
+#notice:not(:empty),.warn{background:#fff7e5;color:#80510a;border-radius:7px;padding:12px;margin-top:14px}
+#picked{color:#104caa;font-weight:600}.muted{color:#758699}footer{margin-top:18px;color:#63788c;font-size:12px}
+[hidden]{display:none!important}.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+@media(max-width:980px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.line{gap:10px}.panel{padding:14px}nav{gap:14px}nav button{font-size:13px}.meta{font-size:11px;word-break:keep-all}.top .meta{font-size:10px}.chart{height:340px}}
+@media(max-width:570px){nav{display:grid;grid-template-columns:1fr 1fr;gap:2px}.tile{padding:10px}.tile strong{font-size:18px}.tile span{font-size:12px}.line label{font-size:12px}.panel{padding:10px}.grid{gap:6px}h2 small{display:block;margin-left:0}.top{padding:13px 0}.chart{height:325px}.large{height:420px}}
+#scenario{border-top:1px solid #eef1f6;margin-top:12px;padding-top:12px}
+#presets{display:flex;gap:6px;flex-wrap:wrap}#presets button,#editShock{font-size:13px;padding:5px 10px}
+#presets [aria-pressed=true]{background:#eaf2ff;border-color:#8fb5ed;color:#124fab;font-weight:600}
+#editShock{color:#1459c0;border-color:transparent}#manual{padding-top:12px}
+#shockTable label{display:flex;gap:8px;align-items:center}#shockTable td{padding:6px 12px}
+#shockTable tr:has(input[type=checkbox]:not(:checked)) input[type=number]{color:#8492a4}
+#shockStatus{color:#99531e}#scenario .note{margin-top:6px}
+#rankLegend{display:flex;align-items:center;gap:7px}
+#rankLegend i{background:#8391a8;display:inline-block;width:2px;height:13px}
+.rankLine{display:grid;grid-template-columns:34px minmax(330px,32%) minmax(90px,1fr) 100px 86px 68px;gap:10px;align-items:center;padding:9px 12px;text-align:right;font-size:13px;width:100%;border:0;border-radius:5px}
+.rankLine .comb{text-align:left}.rankLine .comb span{white-space:nowrap;display:inline-block}
+.rankLine .comb b{color:#61768f;font-weight:400;margin-left:5px}
+.rankLine .place{text-align:center;font-weight:600;color:#6a809a}
+.rankLine:nth-child(-n+4) .place{color:#175bcb}
+.rankLine:hover,.rankLine.selected{background:#f1f6ff}
+.rankLine.rankHead{font-size:12px;color:#61758a;background:#f4f7fb}
+.barTrack{position:relative;height:12px;background:#f2f5fa;border-radius:3px}
+.barTrack em{position:absolute;top:0;height:100%;background:#4781dc;border-radius:3px}
+.barTrack em.neg{background:#ce655b}.barTrack i,.barTrack b{position:absolute;top:-3px;height:18px;width:2px;background:#7889a2}
+.barTrack b{width:1px;background:#abbcd0}.rankLine.selected em:not(.neg){background:#1557bd}
+#rankBars.base .rankLine{grid-template-columns:34px minmax(330px,32%) minmax(90px,1fr) 100px}
+#rankBars.base .delta{display:none}
+@media(max-width:900px){
+#rankBars .rankLine,#rankBars.base .rankLine{grid-template-columns:26px 1fr 84px;gap:4px 8px;padding:8px 4px;font-size:12px;border-bottom:1px solid #edf1f6}
+.rankLine .place{grid-column:1;grid-row:1}.rankLine .comb{grid-column:2;grid-row:1}
+.rankLine .barTrack{grid-column:2;grid-row:2;height:8px;margin:5px 0}
+.rankLine strong{grid-column:3;grid-row:1}.rankLine .delta{grid-column:3;grid-row:2}
+.rankLine .shift,.rankLine .comb .sep,.rankHead .barLabel{display:none}.rankLine .delta:not(.shift):after{content:" bp"}
+#rankBars .rankHead{display:none}.rankLine .comb span{margin-right:6px}
+}
+</style></head>
+<body><header><div class="wrap">
+<div class="top"><div class="row" style="margin:0"><div class="logo"><svg width="26" height="24" viewBox="0 0 26 24" fill="none" stroke="white" stroke-width="2"><path d="M2 19 Q10 4 24 4"/><path opacity=".6" d="M2 22 Q13 11 24 11"/><circle cx="13" cy="6.5" r="2" fill="white"/></svg></div><h1>信用骑乘策略</h1></div><div id="meta" class="meta"></div></div>
+<nav id="tabs"><button>收益率曲线</button><button>骑乘收益分析</button><button>组合配置与收益比较</button><button>历史回测</button></nav>
+</div></header>
+<main>
+<div class="panel" id="params">
+<div class="line">
+<label class="portfolio">目标久期<select id="duration"></select></label>
+<label class="holding">持有期<select id="months"></select></label>
+<label class="portfolio">组合范围<select id="pool"><option value="all">全部组合</option><option value="credit">纯信用债</option><option value="rates">纯利率债</option><option value="mixed">信用＋利率债</option><option value="ultra">含超长债</option><option value="normal">不含超长债</option></select></label>
+<label class="portfolio">策略排序<select id="order"><option value="net">预期净收益</option><option value="roll">骑乘增厚</option><option value="excess">相对基准超额</option><option value="be">盈亏平衡幅度</option><option value="worst">防御性</option></select></label>
+<label class="portfolio">比较基准<select id="benchmark"><option value="aaa">同久期 AAA</option><option value="gov">同久期国债</option><option value="fund" id="fundOpt">纯债基金指数</option></select></label>
+<label class="bt">调仓方式<select id="mode"><option value="ladder">分批滚动</option><option value="full">定期全仓</option></select></label>
+<label class="rank">收益口径<select id="unit"><option value="period">持有期</option><option value="year">简单年化</option></select></label>
+<label class="curves">估值日期<select id="asof"></select></label>
+</div>
+<div class="portfolio" id="scenario">
+<div class="line"><span>压力情景</span><div id="presets" role="group" aria-label="压力情景预设"></div>
+<button id="editShock" aria-controls="manual" aria-expanded="false">手工调整 ▾</button></div>
+<div class="note" id="shockNote" aria-live="polite"></div>
+<div id="manual" hidden>
+<div id="shockTable" class="scroll"></div>
+<div class="line"><button class="primary" id="reprice">应用手工设置</button><button id="restore">恢复默认情景</button><small id="shockStatus" role="status"></small></div>
+
+</div></div>
+<details id="filters"><summary>品种、期限及仓位约束　<span id="summary" class="meta"></span></summary>
+<div class="line" id="names"></div><div class="line" id="tenors"></div>
+<div class="line portfolio" id="limits"></div>
+<div class="line"><button class="primary" id="apply">应用设置</button><button id="reset">恢复默认</button></div>
+</details>
+</div>
+<div id="notice" role="status"></div>
+<section id="pane0">
+<div class="panel"><h2>到期收益率曲线 <small>%</small></h2><div id="curve" class="chart large"></div></div>
+<div class="panel"><h2>各期限收益率 <small>%</small></h2><div id="quotes" class="scroll"></div></div>
+</section>
+<section id="pane1" hidden>
+<div class="panel"><h2>各期限持有期总收益 <small>%</small></h2><div id="rollChart" class="chart"></div></div>
+<div class="panel"><h2>骑乘增厚热力图 <small>bp</small></h2><div id="heat" class="chart"></div></div>
+<div class="panel"><h2>持有期收益拆解</h2><div id="bonds" class="scroll"></div></div>
+</section>
+<section id="pane2" hidden>
+<div class="panel" id="leaders">
+<div class="row"><div class="line"><h2>情景收益排名</h2><select id="rankShock" aria-label="排名情景"></select><select id="topN" aria-label="展示数量"><option value="5">前 5</option><option value="10" selected>前 10</option><option value="20">前 20</option></select></div>
+<small id="rankLegend"></small></div>
+<div id="rankBars"></div></div>
+<div id="ideas" class="grid"></div>
+<div class="panel"><div class="row"><h2>组合明细 <small id="count"></small></h2><div class="line"><label><input type="checkbox" id="fold" checked>折叠相近组合</label><button id="clear">清空比较</button></div></div>
+<div id="ranking" class="scroll"></div></div>
+<div class="panel"><h2>持仓与压力测试</h2><div id="picked"></div><div id="compare" class="scroll"></div><div id="stress" class="chart medium"></div></div>
+</section>
+<section id="pane3" hidden>
+<div id="metrics" class="grid"></div>
+<div class="panel"><h2>模拟净值与累计超额 <small>逐日估值 · ● 调仓日</small></h2><div id="nav" class="chart"></div><div class="medium" id="relative"></div><p class="note" id="btNotes"></p></div>
+<div class="panel"><h2>历史回撤</h2><div id="dd" class="medium"></div></div>
+<div class="panel"><h2>滚动持有期超额 <small>月度样本 · 到期日</small></h2><div id="rolling" class="medium"></div></div>
+<div class="panel"><h2>事后排名分位</h2><div id="percentile" class="medium"></div></div>
+<div class="panel"><h2>持仓结构与久期漂移</h2><div id="alloc" class="chart"></div></div>
+<div class="panel"><h2>调仓明细</h2><div id="ledger" class="scroll"></div></div>
+</section>
+<footer>聚源 Oracle · 中债到期收益率曲线　/　中长期纯债基金指数 885008.WI · 冻结序列　/　曲线模拟结果，仅供内部研究</footer>
+</main>
+<script>
+const SNAPSHOT = /*DATA*/;
+const FUND_PRICES = /*FUND*/;
+/*ENGINE*/
+/*VIEW*/
+</script></body></html>
